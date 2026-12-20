@@ -11,25 +11,34 @@ are not installing a compiler or CUDA toolkit on your machine.
 
 ## Speed
 
-Measured with the `Makefile` as it is in this repo (`--ple-io direct`, see below). Ten short
-requests in one run in December 2026 on my RTX 5090 at a 510 W power limit, driver 621.47:
+The `Makefile` in this repo starts Basalt with the n-gram table kept in host RAM
+(`--ple-io ram`), four parallel slots (`--max-running 4`) and an 8 GiB RAM cache for idle
+conversations (`--conversation-cache-mib 8192`). The figures below were measured in December
+2026 on my RTX 5090 at a 510 W power limit, driver 621.47, in a trial with `--ple-io ram`, one
+slot and one request at a time. Ten short requests in one run:
 
 | What | Result |
 |---|---|
-| Generating, per request | 554–1,025 tok/s |
-| Reading a prompt of 1,000 or more new tokens | 13,020–15,949 tok/s |
-| First token on a 23,314-token prompt | 1,462 ms |
+| Generating, per request | 568–1,135 tok/s |
+| Reading a prompt of 1,000 or more new tokens | 25,382–34,321 tok/s |
+| First token on a 23,314-token prompt | 679 ms |
 | Follow-up turn with the same 8.4K-token prefix | 8,371 of 8,435 prompt tokens came from cache |
 | Draft tokens accepted by speculative decoding | 30.0–82.2% per request |
 
 These are single runs of short trial prompts, not a benchmark, so read the ranges as a rough
 sense of speed and not as typical figures. All ten checks passed. The engine went from
-loading to ready in 4 seconds, and in one later start `/health` answered 200 about 24 seconds
-after `make serve` began.
+loading to ready in 25 seconds. A second trial run that also had the 8 GiB conversation cache
+on gave similar ranges (582–1,139 tok/s generating, 24,686–34,336 tok/s reading) and loaded in
+19 seconds.
 
-Reading long prompts is slower in this mode than in the alternative: with `--ple-io ram` the
-same prompts were read at 25,382–34,321 tok/s, for about 10.7 GiB more host RAM (the
-`serve` target says where to change it).
+I have not benchmarked parallel requests. After adding the slots and the cache I only checked
+that two chat requests sent at the same time both come back with text, and that one start
+reached `"loaded": true` on `/health` 26 seconds after `make serve` began.
+
+The alternative is `--ple-io direct`, which reads the table from the model file: in the same
+trial it read long prompts at 13,020–15,949 tok/s (first token on the 23,314-token prompt
+1,462 ms, generating 554–1,025 tok/s) and loaded in 4 seconds, for about 10.7 GiB less host
+RAM. The `serve` target says where to change it.
 
 ## What you need
 
@@ -44,11 +53,17 @@ same prompts were read at 25,382–34,321 tok/s, for about 10.7 GiB more host RA
 - **~34 GiB of free disk** — the model is 32.0 GiB, the downloads about 0.6 GiB and the engine
   install under `dist/` about 1.1 GiB.
 
-**Host RAM.** With the n-gram table read from disk, the engine held 16.3 GiB of working set
-once ready (private bytes 25.4 GiB, peak working set 16.8 GiB), and the lowest free RAM seen
-on my 64 GB PC while it ran was 26.41 GiB. The NInfer Docker/WSL setup I compared it with held
-at least 36.3 GiB in its VM, a lower bound because that host ran out of free memory. Because
-Basalt runs natively, no `.wslconfig` is needed.
+**Host RAM.** With the n-gram table locked in RAM and one slot, the engine held 26.9 GiB of
+working set once ready (private bytes 36.1 GiB, peak working set 27.5 GiB), and the lowest free
+RAM seen on my 64 GB PC while it ran was 9.93 GiB. The four slots take more: in one start with
+`--max-running 4` the engine held 33.5 GiB of working set (private bytes 37.9 GiB). The
+conversation cache can add up to 8 GiB on top, but it fills only as idle conversations are
+parked, and it keeps 2.5 GiB of RAM free. With `--ple-io direct` and one slot the engine held
+16.3 GiB (private bytes 25.4 GiB, peak 16.8 GiB) and the lowest free RAM on my PC was 26.41
+GiB. The NInfer Docker/WSL setup I compared it with held at least 36.3 GiB in its VM, a lower
+bound because that host ran out of free memory; this setup no longer sits clearly under that
+once the cache fills, and `direct` is the mode that does. Because Basalt runs natively, no
+`.wslconfig` is needed.
 
 ## Running it
 
@@ -159,11 +174,21 @@ What is configured in the `Makefile`:
   not.
 - **All experts on the card.** The experts stay resident in the 32 GB of VRAM, with 700 MiB
   held back for Windows (`--vram-reserve-mib 700`).
-- **The n-gram table read from disk.** `--ple-io direct` reads that large table from the model
-  file instead of keeping it in host RAM. That is what keeps the engine at 16.3 GiB of host
-  RAM, and it costs prefill speed. To keep the table in RAM instead, change `--ple-io direct`
-  to `--ple-io ram` in the `serve` target: the engine then held 26.9 GiB in my runs and
-  prefill was faster, as in the Speed section.
+- **The n-gram table in RAM.** `--ple-io ram` locks that large table in host RAM at start, so
+  long prompts are read faster (see the Speed section). It costs about 10.7 GiB of host RAM. To
+  read it from the model file instead, change `--ple-io ram` to `--ple-io direct` in the
+  `serve` target.
+- **Parallel slots.** `--max-running 4` lets four requests run side by side instead of
+  queuing, each in its own slot of up to 262,144 tokens. Clients that send a session header
+  such as `x-session-id` or `x-claude-code-session-id` keep their conversation in the same
+  slot. Starting four slots took only 0.18 GiB of VRAM, but their KV cache grows from the
+  pool the expert cache shares, so long conversations running side by side can push experts
+  out of VRAM. The four slots also raised the engine's host RAM (see Host RAM above). I have
+  not benchmarked parallel speed. Change the number in the `serve` target.
+- **A RAM cache for conversations.** `--conversation-cache-mib 8192` parks conversations that
+  lose their slot in up to 8 GiB of host RAM, so going back to one does not re-read its whole
+  prompt. It fills only as conversations are parked, and it keeps 2.5 GiB of RAM free. Set it
+  to 0, or remove the flag, to turn it off.
 - **Sampling from the pack.** No sampling flags are set, so the pack's own defaults apply
   (`temp=1.0 top_p=0.95 top_k=20`, shown in the `[server]` line of `logs/serve.log`).
 

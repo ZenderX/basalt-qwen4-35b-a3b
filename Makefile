@@ -216,7 +216,9 @@ serve:
 		--vram-reserve-mib 700 \
 		--max-context 262144 \
 		--kv int8 \
-		--ple-io direct \
+		--ple-io ram \
+		--max-running 4 \
+		--conversation-cache-mib 8192 \
 		--host $(BIND_ADDR) \
 		--port 8080 \
 		--health-loading 503 \
@@ -229,4 +231,10 @@ stop:
 
 # Sampling flags are omitted above: the pack carries its own defaults
 # (temp=1.0 top_p=0.95 top_k=20 in the [server] start line of logs/serve.log).
-# For faster prefill at about 10.7 GiB more host RAM, change --ple-io direct to --ple-io ram.
+# --ple-io ram locks the n-gram table in host RAM for faster long-prompt reads; --ple-io direct reads
+# it from the model file instead, for about 10.7 GiB less host RAM and slower long-prompt reads.
+# --max-running 4 sets four parallel slots; starting them took 0.18 GiB of VRAM, but their KV grows
+# from the pool the expert cache shares, so long conversations side by side push experts out of VRAM.
+# Four slots also raised the engine's working set to 33.5 GiB against 26.9 GiB with one slot.
+# --conversation-cache-mib 8192 parks idle conversations in RAM; it fills only as they are parked
+# and keeps 2.5 GiB of RAM free.
