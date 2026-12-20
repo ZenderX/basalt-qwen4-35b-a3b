@@ -29,6 +29,17 @@ CUBLAS_SIZE := 403672823
 CUBLAS_SHA256 := 4ac4847bbe4f7709b244956fcfc32197a2954ee70b155cb67eebd9ee26f7e339
 CUBLAS_ZIP := downloads/cublas-$(CUBLAS_VERSION)/libcublas-windows-x86_64-$(CUBLAS_VERSION)-archive.zip
 
+# not bundled with Basalt, which loads FFmpeg 6-9 shared libraries at run time for video input;
+# Gyan's versioned release tag, size and sha from the GitHub release API (matches the winget manifest);
+# the shared build because the static one ships no DLLs
+FFMPEG_VERSION := 9.1
+FFMPEG_URL := https://github.com/GyanD/codexffmpeg/releases/download/$(FFMPEG_VERSION)/ffmpeg-$(FFMPEG_VERSION)-full_build-shared.zip
+FFMPEG_SIZE := 104990867
+FFMPEG_SHA256 := d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898
+FFMPEG_ZIP := downloads/ffmpeg-$(FFMPEG_VERSION)/ffmpeg-$(FFMPEG_VERSION)-full_build-shared.zip
+# the libraries Basalt loads; their presence marks FFmpeg as installed
+FFMPEG_LIBS := avformat-63 avcodec-63 avutil-61 swscale-10
+
 # only used when uv is not on PATH; sha from the release's published uv-x86_64-pc-windows-msvc.zip.sha256
 UV_VERSION := 0.14.0
 UV_URL := https://github.com/astral-sh/uv/releases/download/$(UV_VERSION)/uv-x86_64-pc-windows-msvc.zip
@@ -104,6 +115,17 @@ engine:
 	else \
 		$(call fetch,$(CUBLAS_ZIP),$(CUBLAS_URL),$(CUBLAS_SIZE),$(CUBLAS_SHA256),385 MB); \
 		unzip -q -j -o "$(CUBLAS_ZIP)" '*/bin/x64/cublas64_13.dll' '*/bin/x64/cublasLt64_13.dll' -d "$(BIN_DIR)" || exit 1; \
+	fi
+	@have=1; \
+	for lib in $(FFMPEG_LIBS); do test -f "$(BIN_DIR)/$$lib.dll" || have=0; done; \
+	if [ "$$have" -eq 1 ]; then \
+		echo "FFmpeg DLLs already beside basalt.exe."; \
+	else \
+		$(call fetch,$(FFMPEG_ZIP),$(FFMPEG_URL),$(FFMPEG_SIZE),$(FFMPEG_SHA256),100 MB); \
+		rm -rf "$(DIST)/ffmpeg.tmp"; \
+		mkdir -p "$(DIST)/ffmpeg.tmp"; \
+		unzip -q -j "$(FFMPEG_ZIP)" '*/bin/*.dll' -d "$(DIST)/ffmpeg.tmp" || exit 1; \
+		mv -f "$(DIST)/ffmpeg.tmp"/*.dll "$(BIN_DIR)/" && rmdir "$(DIST)/ffmpeg.tmp" || exit 1; \
 	fi
 	@if command -v uv >/dev/null 2>&1; then \
 		uv=uv; \

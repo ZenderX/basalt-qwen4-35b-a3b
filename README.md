@@ -41,8 +41,8 @@ same prompts were read at 25,382–34,321 tok/s, for about 10.7 GiB more host RA
 - **[Git for Windows](https://git-scm.com/download/win)** — it provides `git`, `curl`,
   `unzip` and `sha256sum`. Run the commands below in its Git Bash terminal, not PowerShell.
 - **GNU make**, which Git for Windows does not include, for example `choco install make`.
-- **~34 GiB of free disk** — the model is 32.0 GiB, the downloads about 0.5 GiB and the engine
-  install under `dist/` about 0.9 GiB.
+- **~34 GiB of free disk** — the model is 32.0 GiB, the downloads about 0.6 GiB and the engine
+  install under `dist/` about 1.1 GiB.
 
 **Host RAM.** With the n-gram table read from disk, the engine held 16.3 GiB of working set
 once ready (private bytes 25.4 GiB, peak working set 16.8 GiB), and the lowest free RAM seen
@@ -55,20 +55,25 @@ Basalt runs natively, no `.wslconfig` is needed.
 Run these commands from the folder that holds this `Makefile`:
 
 ```bash
-make setup   # installs Basalt, cuBLAS and Python, then downloads the ~32 GiB model — slow, but you only do it once
+make setup   # installs Basalt, cuBLAS, FFmpeg and Python, then downloads the ~32 GiB model — slow, but you only do it once
 make serve   # starts the server
 ```
 
 `make setup` is `make engine` and then `make model`. The engine step installs the pinned
-Basalt v0.9.0 release, the cuBLAS DLLs it needs and Python 3.14 through uv, then lists Basalt's
-own `doctor` checks and fails if the driver, GPU, cuBLAS or Python check fails. The model step
-downloads the model pack at one fixed revision. The
-engine and Python live under `dist/` and the downloads under `downloads/`, so deleting `dist/`
-removes the engine install. It can be interrupted and re-run; it picks up where it left off.
-A file that is already there is not downloaded again or re-hashed, so a re-run is quick.
-`make verify` does the full checksum check of the model. A download that fails its checksum
-is deleted and fetched afresh on the next run. `make serve` refuses to start if the engine or
-the model is missing.
+Basalt v0.9.0 release, the cuBLAS DLLs it needs, the FFmpeg DLLs Basalt loads for video input
+and Python 3.14 through uv, then lists Basalt's own `doctor` checks and fails if the driver,
+GPU, cuBLAS or Python check fails. The model step downloads the model pack at one fixed
+revision. The engine and Python live under `dist/` and the downloads under `downloads/`, so
+deleting `dist/` removes the engine install. It can be interrupted and re-run; it picks up
+where it left off. A file that is already there is not downloaded again or re-hashed, so a
+re-run is quick. `make verify` does the full checksum check of the model. A download that
+fails its checksum is deleted and fetched afresh on the next run. `make serve` refuses to
+start if the engine or the model is missing.
+
+The FFmpeg DLLs come from
+[Gyan's 9.1 shared build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (GPLv3) and
+sit beside `basalt.exe`. With them in place `make serve` logs `video    on, FFmpeg 9` in its
+start line; without them video input is off and everything else works.
 
 The Python environment under `dist/` is not relocatable. If you move the folder, run
 `make setup` again.
